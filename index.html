@@ -1,0 +1,130 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>CNC Парсер → CSV</title>
+  <style>
+    :root { --bg: #f4f6f8; --card: #ffffff; --accent: #2563eb; --text: #1f2937; --border: #e5e7eb; }
+    * { box-sizing: border-box; }
+    body { font-family: system-ui, -apple-system, sans-serif; background: var(--bg); color: var(--text); margin: 0; padding: 20px; line-height: 1.5; }
+    .container { max-width: 900px; margin: 0 auto; background: var(--card); padding: 24px; border-radius: 12px; box-shadow: 0 4px 12px rgba(0,0,0,0.08); }
+    h1 { margin: 0 0 12px; font-size: 1.5rem; }
+    p.hint { color: #6b7280; margin: 0 0 16px; font-size: 0.9rem; }
+    textarea { width: 100%; height: 140px; font-family: ui-monospace, monospace; padding: 12px; border: 1px solid var(--border); border-radius: 6px; resize: vertical; font-size: 0.95rem; }
+    .btn-group { display: flex; gap: 10px; margin-top: 12px; flex-wrap: wrap; }
+    button { background: var(--accent); color: #fff; border: none; padding: 10px 18px; border-radius: 6px; cursor: pointer; font-weight: 500; }
+    button:hover { background: #1d4ed8; }
+    button.secondary { background: #10b981; }
+    button.secondary:hover { background: #059669; }
+    .output-box { margin-top: 20px; }
+    .output-box textarea { height: 180px; background: #fafafa; }
+    .status { margin-top: 8px; font-size: 0.85rem; color: #059669; }
+    @media (max-width: 600px) { .container { padding: 16px; } button { flex: 1 1 auto; } }
+  </style>
+</head>
+<body>
+<div class="container">
+  <h1>Парсер деталей в CSV</h1>
+  <p class="hint">Авто-очистка номеров строк. Берёт первые 3 числа. Разделитель: `;`</p>
+  <textarea id="input" placeholder="1. 826*510-1&#10;2) 826*472-2(рамка под стекло)"></textarea>
+  <div class="btn-group">
+    <button onclick="parseToCSV()">Обработать</button>
+    <button class="secondary" onclick="shareCSV()">📤 Отправить файл</button>
+    <button onclick="downloadCSV()">💾 Скачать .csv</button>
+  </div>
+  <div class="status" id="status"></div>
+  <div class="output-box">
+    <h3>Результат (CSV)</h3>
+    <textarea id="output" readonly></textarea>
+  </div>
+</div>
+
+<script>
+  const inputEl = document.getElementById('input');
+  const outputEl = document.getElementById('output');
+  const statusEl = document.getElementById('status');
+
+  // Убирает опциональный номер строки в начале (число + любой стандартный разделитель)
+  const stripLineNum = /^\s*\d+\s*[.\)\-\:,\s]/;
+  const numRegex = /\d+/g;
+
+  function escapeCSV(val) {
+    if (val === null || val === undefined) return '""';
+    const s = String(val).trim();
+    return `"${s.replace(/"/g, '""')}"`;
+  }
+
+  function parseToCSV() {
+    const raw = inputEl.value.trim();
+    if (!raw) { statusEl.textContent = 'Введите данные'; return; }
+
+    const lines = raw.split(/\r?\n/).filter(l => l.trim());
+    const header = '"Высота";"Ширина";"Количество";"Примечание"';
+    let valid = 0, errors = 0;
+
+    const rows = lines.map(line => {
+      // 1. Очищаем от возможного номера строки
+      const clean = line.replace(stripLineNum, '');
+      numRegex.lastIndex = 0;
+
+      let matches = [];
+      let match;
+      let thirdEnd = clean.length;
+
+      // 2. Ищем ровно первые три числа
+      while ((match = numRegex.exec(clean)) !== null) {
+        matches.push(match[0]);
+        if (matches.length === 3) {
+          thirdEnd = match.index + match[0].length;
+          break;
+        }
+      }
+
+      if (matches.length < 3) {
+        errors++;
+        return `;;;${escapeCSV(line)}`;
+      }
+
+      valid++;
+      // 3. Всё после третьего числа идёт в примечание
+      const note = clean.substring(thirdEnd).trim();
+      return `${matches[0]};${matches[1]};${matches[2]};${escapeCSV(note)}`;
+    });
+
+    outputEl.value = '\ufeff' + [header, ...rows].join('\n');
+    statusEl.textContent = `Готово: ${valid} | Ошибки: ${errors}`;
+  }
+
+  async function shareCSV() {
+    const txt = outputEl.value;
+    if (!txt) { statusEl.textContent = 'Сначала обработайте данные'; return; }
+    
+    const blob = new Blob([txt], { type: 'text/csv;charset=utf-8;' });
+    const file = new File([blob], 'cnc_parts.csv', { type: 'text/csv' });
+
+    if (navigator.share && navigator.canShare && navigator.canShare({ files: [file] })) {
+      try {
+        await navigator.share({ files: [file], title: 'CSV файл деталей' });
+        statusEl.textContent = 'Файл отправлен';
+      } catch (err) {
+        if (err.name !== 'AbortError') statusEl.textContent = 'Ошибка шаринга: ' + err.message;
+      }
+    } else {
+      downloadCSV(); // Фоллбэк для ПК
+    }
+  }
+
+  function downloadCSV() {
+    const txt = outputEl.value;
+    if (!txt) return;
+    const blob = new Blob([txt], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = 'cnc_parts.csv';
+    a.click(); URL.revokeObjectURL(url);
+    statusEl.textContent = 'Файл сохранён';
+  }
+</script>
+</body>
+</html>
